@@ -4,7 +4,15 @@ from spotipy.oauth2 import SpotifyOAuth
 import base64
 from dotenv import load_dotenv
 import os
+import logging
 from datetime import datetime, timezone
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 
@@ -22,8 +30,9 @@ def get_top50tracks_short(sp):
         for idx, item in enumerate(results['items']):
            top50playlist_short[item['name']]=item['uri']
 
-    except:
-        print("An error occured")
+    except Exception as e:
+        logger.error(f"An error occurred fetching top tracks: {e}")
+        raise
 
     return top50playlist_short
 
@@ -36,11 +45,19 @@ def refresh_access_token(refresh_token):
     }
     auth_header = {'Authorization': 'Basic ' + base64.b64encode((f'{CLIENT_ID}' + ':' + f'{CLIENT_ID_SECRET}').encode()).decode()}
     response = requests.post('https://accounts.spotify.com/api/token', data=payload, headers=auth_header)
+    
+    if response.status_code != 200:
+        logger.error(f"Error refreshing token: {response.text}")
+        response.raise_for_status()
+        
     return response.json().get('access_token')
 
 def main():
 
-    print("Script started")
+    logger.info("Script started")
+    
+    if not CLIENT_ID or not CLIENT_ID_SECRET or not REFRESH_ACCESS_TOKEN:
+        raise ValueError("Spotify credentials not set. Please check Github Secrets.")
 
     new_access_token = refresh_access_token(f'{REFRESH_ACCESS_TOKEN}')
 
@@ -81,7 +98,7 @@ def main():
     archive_matches = [p for p in playlists if p["name"] == archive_playlist_name]
 
     if len(archive_matches) > 1:
-        print(f"WARNING: Found {len(archive_matches)} duplicate playlists named '{archive_playlist_name}'. Using the first one.")
+        logger.warning(f"Found {len(archive_matches)} duplicate playlists named '{archive_playlist_name}'. Using the first one.")
 
     archive_playlist_exists = len(archive_matches) > 0
     archive_playlist_id = archive_matches[0]["id"] if archive_playlist_exists else None
@@ -94,9 +111,9 @@ def main():
             description=f"Auto-generated archive of Top Tracks Per Month for {month_year}"
         )
         archive_playlist_id = new_playlist["id"]
-        print(f"Created new playlist: {archive_playlist_name}")
+        logger.info(f"Created new playlist: {archive_playlist_name}")
     else:
-        print(f"Playlist already exists: {archive_playlist_name}")
+        logger.info(f"Playlist already exists: {archive_playlist_name}")
 
     archive_tracks = []
     offset = 0
@@ -123,15 +140,15 @@ def main():
 
     sp.user_playlist_replace_tracks(user=user_info, playlist_id=playlist_id, tracks=list())
     sp.user_playlist_replace_tracks(user=user_info, playlist_id=playlist_id, tracks=list(top50playlist_short.values()))
-    print(f"Updated the playlist: {playlist_name}")
+    logger.info(f"Updated the playlist: {playlist_name}")
 
     if len(new_archive_tracks) > 0:
         sp.user_playlist_add_tracks(user=user_info, playlist_id=archive_playlist_id, tracks=new_archive_tracks, position=0)
-        print(f"Added {len(new_archive_tracks)} new tracks to the playlist: {archive_playlist_name}")
+        logger.info(f"Added {len(new_archive_tracks)} new tracks to the playlist: {archive_playlist_name}")
     else:
-        print("No new tracks to add to the archive playlist.")
+        logger.info("No new tracks to add to the archive playlist.")
 
-    print('Script Executed Successfully')
+    logger.info('Script Executed Successfully')
 
 if __name__ == '__main__':
     main()
