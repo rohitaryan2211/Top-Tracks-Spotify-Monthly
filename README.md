@@ -53,7 +53,7 @@ Create a `requirements.txt` file with:
 
     python-dotenv==1.0.1
     Requests==2.32.3
-    spotipy==2.23.0
+    spotipy==2.26.0
 
 
 ## Environment Variables

@@ -20,9 +20,6 @@ CLIENT_ID= os.getenv('client_id')
 CLIENT_ID_SECRET = os.getenv('client_secret')
 REFRESH_ACCESS_TOKEN = os.getenv('refresh_access_token')
 
-def get_user_id(sp):
-    return sp.me()["id"]
-
 def get_top50tracks_short(sp):
     top50playlist_short = {}
     try:
@@ -65,8 +62,6 @@ def main():
         
     top50playlist_short = get_top50tracks_short(sp)
 
-    user_info = get_user_id(sp)
-
     # Use UTC to match GitHub Actions runner timezone, avoiding month boundary mismatches
     current_date = datetime.now(timezone.utc)
     month_year = current_date.strftime("%B %Y")
@@ -104,8 +99,7 @@ def main():
     archive_playlist_id = archive_matches[0]["id"] if archive_playlist_exists else None
 
     if not archive_playlist_exists:
-        new_playlist = sp.user_playlist_create(
-            user=user_info,
+        new_playlist = sp.current_user_playlist_create(
             name=archive_playlist_name,
             public=True,
             description=f"Auto-generated archive of Top Tracks Per Month for {month_year}"
@@ -118,15 +112,17 @@ def main():
     archive_tracks = []
     offset = 0
 
+    # GET /playlists/{id}/items (replaces the removed /playlists/{id}/tracks)
     while True:
-        response = sp.playlist_tracks(archive_playlist_id, offset=offset, limit=50)
+        response = sp.playlist_items(archive_playlist_id, offset=offset, limit=50, additional_types=('track',))
         items = response['items']
         if not items:
             break
         for item in items:
-            track = item['track']
-            if track:  
-                archive_tracks.append(track['id']) 
+            # Spotify renamed the per-entry 'track' key to 'item' (Feb 2026); 'track' is deprecated
+            track = item.get('item') or item.get('track')
+            if track and track.get('id'):
+                archive_tracks.append(track['id'])
         offset += 50
 
     for i in range(len(archive_tracks)):
@@ -138,12 +134,14 @@ def main():
         if list(top50playlist_short.values())[i] not in archive_tracks:
             new_archive_tracks.append(list(top50playlist_short.values())[i])
 
-    sp.user_playlist_replace_tracks(user=user_info, playlist_id=playlist_id, tracks=list())
-    sp.user_playlist_replace_tracks(user=user_info, playlist_id=playlist_id, tracks=list(top50playlist_short.values()))
+    # PUT /playlists/{id}/items (replaces the removed /playlists/{id}/tracks)
+    sp.playlist_replace_items(playlist_id, list())
+    sp.playlist_replace_items(playlist_id, list(top50playlist_short.values()))
     logger.info(f"Updated the playlist: {playlist_name}")
 
     if len(new_archive_tracks) > 0:
-        sp.user_playlist_add_tracks(user=user_info, playlist_id=archive_playlist_id, tracks=new_archive_tracks, position=0)
+        # POST /playlists/{id}/items (replaces the removed /playlists/{id}/tracks)
+        sp._post(f"playlists/{archive_playlist_id}/items", payload={"uris": new_archive_tracks, "position": 0})
         logger.info(f"Added {len(new_archive_tracks)} new tracks to the playlist: {archive_playlist_name}")
     else:
         logger.info("No new tracks to add to the archive playlist.")
